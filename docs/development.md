@@ -3,7 +3,7 @@ This file is part of Sitenalyzer
 docs/development.md
 Author(s): Gabriel Mongefranco.
 Created: 2026-10-14
-Last Modified: 2026-11-05
+Last Modified: 2026-11-09
 Summary: How to build and test Sitenalyzer, update a library, and what the CI workflow checks.
 Notes: See README file for documentation and full license information.
 
@@ -25,6 +25,7 @@ This page explains how to change Sitenalyzer, build the files that site owners c
 ### Folders
 
 - `src/` holds the source files. Edit these.
+- `src/tools/` holds the code of the Tools section, one file for each part of the work. The build puts these files inside `sitenalyzer.js`. See [Tools in the architecture page](architecture.md#tools).
 - `src/lib/` holds unchanged copies of SheetJS and Tabulator, their license texts, and `sha256sums.txt`, which lists a checksum for each library file.
 - `dist/` holds the build results that site owners copy to SharePoint. Don't edit it by hand, because the next build replaces it.
 - `tests/` holds the browser tests.
@@ -53,7 +54,10 @@ The build does these steps:
 2. Deletes `dist/` and creates it again.
 3. Copies the libraries and license texts to `dist/SiteAssets`.
 4. Writes `dist/SiteAssets/scripts/sitenalyzer.js`, with the markup from `src/sitenalyzer.html` in place of the line `var SNA_APP_HTML = [];`, and the version of the style sheets and libraries in place of the line `var SNA_ASSET_VERSION = '';`. The version is the first 12 characters of the SHA-256 checksum of `src/sitenalyzer.css` followed by `src/lib/sha256sums.txt`, with carriage returns removed, so it changes whenever the app styles or a library change.
-5. Copies `src/sitenalyzer.css` and `src/sitenalyzer.html.txt` to `dist`.
+5. Puts the files from `src/tools/` in place of the line `// The build places the files from src/tools/ here, in the order listed in build.sh and build.ps1.`, in this order: `core.js`, `plan.js`, `workbook.js`, `taxonomy.js`, `lists.js`, `files.js`, `site.js`, `permissions.js`, `verify.js`, `runner.js`, and `ui.js`. Each file goes in as it is, with carriage returns removed, and one empty line between files. The build stops with a message if that line is missing or appears more than once, or if one of the files is missing.
+6. Copies `src/sitenalyzer.css` and `src/sitenalyzer.html.txt` to `dist`.
+
+To add a file to `src/tools/`, add its name to the list in both `build.sh` (`TOOLS_FILES`) and `build.ps1` (`$ToolsFiles`), in the same place. Save it as UTF-8 without a byte order mark, and start it with the license comment the other files have.
 
 The output always uses UTF-8 and LF line endings, with no dates or commit numbers. The same source files always produce the same bytes, so you can compare builds with `git diff`.
 
@@ -136,6 +140,36 @@ The tests check that:
 - ID copying reports success once, only after the Clipboard API or the legacy copy command succeeds. Missing, unusable, rejected, or synchronously failing Clipboard API calls try the legacy command. A false return value or exception means failure. Tests check exact copied IDs, temporary textarea cleanup, keyboard focus, and a removed initiating control. Failed copies keep the ID visible for manual copying. Error messages in the existing live status hide after ten seconds; other messages hide after 2.2 seconds. New messages replace earlier messages and cancel their timers. Successful copies still hide the revealed ID after five seconds. The failure view passes axe, and ID text is never interpreted as markup.
 - axe finds no WCAG 2.2 AA problems on the start screen, in any section or part of the report screen, in an open description editor, or in **Choose a site**.
 
+The tests of the Tools section are in `tests/tools.spec.js` and the `tests/tools-*.spec.js` files, and the other tests are in `tests/sitenalyzer.spec.js`. Each part of **Copy site structure** has its own file: `tools-taxonomy.spec.js` (term sets), `tools-lists.spec.js` (lists, columns, views, and content types), `tools-files.spec.js` (Site Assets, agents, site skills, and pages), `tools-permissions.spec.js`, `tools-site.spec.js` (**Navigation** and **Site look**), `tools-workbook.spec.js` (a data dictionary file as the source), and `tools-preflight.spec.js` (**Before you copy**). `tools-links.spec.js` checks the link rewrite that points a copied page's links and IDs at the destination. `tools-integration.spec.js` runs whole copies with every part working together. To run only the Tools tests, use `npx playwright test tools`. The tests in `tests/tools.spec.js` check that:
+
+- **Tools** is in the section navigation, `#sna/tools` and `#sna/tools/copy` open **Copy site structure**, an unknown part of Tools opens the Overview, and the printed report leaves Tools out.
+- **Check destination** accepts a site where the person is a site collection administrator, and refuses a site where they aren't, an address on another host (without sending it any request), an `http://` address, an address that isn't a web address, and a site that doesn't exist. Focus stays on the button.
+- **Choose a site** fills the destination box, returns focus to it, and doesn't open another report. **Change site** opens reports again afterwards.
+- The table of lists and libraries has a checkbox, a **Name** box, and an **Address** box for each, with messages for an empty name, an address with other characters, an address or name used twice, and a name the destination already has. A library the destination already has at the same address, such as Documents, is marked as one the copy adds to, not as a problem. **Select all** and **Clear all** work, and **Copy to destination** stays off until every chosen row is fixed.
+- **Site pages**, **Site Assets**, and **Agents and site skills** are on at first, and **Permissions** is off. A data dictionary file turns off and disables those four switches and **Replace pages and files that already exist in the destination**.
+- A copy of one list and its term set runs from start to end against the pretend destination: the term set comes first, the list is created with its address as its first title and then renamed, every write uses the destination's own request digest, nothing changes on the source site, and the results show the term set, the list, its columns, and its view as **Copied**. **Save results (.xlsx)** saves the same rows.
+- A refused list is **Failed** with SharePoint's reason, a refused digest is replaced once, **Stop copying** sends nothing after the request already on its way, even when the stop comes while the request digest is on its way, and a list, page, menu, or step that the stop left partly made has a **Partly copied** row that says what to do, **Go back** under **Before you copy** copies nothing, a failed read of this site stops the copy before it changes anything, and **Start over** clears every choice.
+- Keyboard-only use works from the destination box to the results, and axe finds no WCAG 2.2 AA problems in Tools at 1280 and 320 pixels wide, with problems marked, with a data dictionary file chosen, and with results. At 320 pixels, nothing but the table of lists scrolls sideways.
+
+The tests in `tests/tools-preflight.spec.js` check that **Before you copy**:
+
+- Says when it found nothing, still asks, and copies with **Copy anyway**.
+- Warns about term sets when the destination's term store refuses CSOM, has no term group of its own, has one, or has more than one, and names the columns that use them. Its rows appear in the results with the result **Warning**, and the counts say how many.
+- Names columns whose term set or list the person left out, columns whose term set the destination lacks, managed metadata columns with no term set, and the calculated columns that use them.
+- Finds a list name or address the destination started using after **Check destination**, offers only **Go back**, and says how many problems stop the copy, with 1 and 3 of them.
+- Warns about content types from the content type hub, site skills with no Agent Assets library, files in Site Assets larger than 250 MB, classic pages and the site look when the destination doesn't allow custom scripts, permissions in a channel site, and a subsite's groups that its parent site also uses. It leaves out a classic page the destination already has, unless **Replace pages and files that already exist in the destination** is checked.
+- Lists the notes from the plan, such as that **Navigation** replaces the menus, and says when a check couldn't finish while still offering **Copy anyway**.
+- Returns focus to **Copy to destination** after **Go back**, announces the check while it runs, and works with the keyboard alone.
+- Sends no change to either site while it checks, and refuses, without sending it, a CSOM request that could change something.
+
+The tests in `tests/tools-integration.spec.js` check that:
+
+- A whole copy, with Permissions on, changes the destination in an order where each step finds what it uses: the term set before the managed metadata column that uses it, a list before the lookup that reads from it, Site Assets before the page, and permissions last. The page links to the destination instead of the source site, and a Person column limited to a group chooses from the destination's copy of that group.
+- The results table has the expected row for each item, and the check afterwards (`verify.js`) finds every item. When the destination doesn't have an item afterwards, the check marks it as **Failed**.
+- With Permissions off, the copy sends no permission request.
+- A data dictionary file saved from the pretend site copies its lists, columns, and term set in the same order, and warns about a lookup to a list the person didn't choose.
+- `tests/tools-site.spec.js` checks the **Navigation** and **Site look** parts. The left menu is copied in order with its labels, hidden links, and audiences, links to this site point at the destination while links to other sites stay the same, and a second copy adds no link twice. A classic site's top menu is copied, a hub's menu is reported, and a refused footer is reported. Other tests cover what SharePoint refuses or changes: a hidden link added with CSOM stays hidden, a hidden link stays hidden when SharePoint refuses only its audiences, a link SharePoint won't give its audiences is reported, the menu editor's own hidden state is set and read back, links lose their audiences when this site has audience targeting off or its settings can't be read, links to the group's notebook, Teams, and Planner are reported while other Site Assets folders aren't, footer links are copied when this site's features can't be read and left alone when the destination's can't be, a removal that stops partway says how many links are gone, and a menu with more than 500 links is reported. The theme, logo, header, and footer are copied, a group site's picture is changed, or a PNG logo is saved as `__siteIcon__.png` in Site Assets when SharePoint refuses that, unless the destination already has that file (a second copy that finds the copied logo there reports it as copied, and one that can't read the file says how to change the thumbnail by hand), refusals are reported with what to do, and both switches have the right defaults, are disabled for a data dictionary file, work with the keyboard, and pass axe. `tests/pretend-destination-site.js` answers these parts for the destination, and answers the source site's reads of its menus and look from the destination option `sourceSite`.
+
 The pretend site is in `tests/pretend-sharepoint.js`. All of its names, addresses, and IDs are made up. `openPretendSite(page, options)` takes these options:
 
 | Option | Effect |
@@ -146,10 +180,33 @@ The pretend site is in `tests/pretend-sharepoint.js`. All of its names, addresse
 | `extraLists` | Adds lists to the site's list of lists. |
 | `answerOverrides` | Answers checked before the standard ones: `{ pattern, body }` or `{ pattern, answer(url, match, request) }`. Use `reply(403, body)` for an error, and `rawReply(200, contentType, text)` for an answer that isn't JSON. An `answer` function that returns `undefined` passes the request on to the standard answers. Add `method: 'PATCH'` or another method for requests that are not GET. Overrides also answer the GET requests inside a `$batch`. |
 | `addressSuffix` | Adds text to the page address, such as `?siteUrl=...#sna/taxonomy`. |
+| `destination` | Adds the pretend destination site for the Tools tests: `true`, or an object with the options in the next section. |
 
 The pretend site also answers the request digest (`POST /_api/contextinfo`), and answers description saves (`PATCH` on the site, a list, or a column) with 204 No Content. Term requests with `$expand=children` get each term with an empty list of children, `…/terms/<ID>/children` gets an empty list, and `/_api/web/fields` has no managed metadata columns, so the standard answers have no parent terms and no term set use. It answers `POST /_api/$batch` by answering each GET inside the batch from the same answers, and sends them back as one `multipart/mixed` answer. It returns lists the test can check afterward: `consoleErrors`, `unexpectedRequests`, `siteAssetsRequests`, `apiRequests`, `otherOriginRequests`, and `writeRequests`, which holds every request that is not a GET. `apiRequests` also holds each request inside a batch. In the tests, `changeRequests(record)` leaves out the request digest and batches that hold only GET requests to the site, so it lists only requests that could change the site. Requests to any other host are refused, so tests never reach the internet.
 
 The pretend site also has two agents in Documents and one site skill in hidden Agent Assets. A second `SKILL.md` has the wrong folder depth and must be ignored. The fixtures answer the listing of document libraries for agents, which includes hidden Agent Assets and Site Pages, the separate Agent Assets lookup, agent and site skill items requests, and the text request for `SKILL.md`. Search queries for `FileExtension:agent` return no rows unless a test supplies them; the site's existing search answers remain available for choosing a site.
+
+The pretend site also answers the reads that the copy plan in Tools makes: a list's full settings (`/_api/web/lists(guid'…')`), its columns with their definitions (`SchemaXml`) when the request's `$select` names `FromBaseType`, one default view, the Item content type, and the site's content types, which hold only SharePoint's own Item. For the file parts of the copy, it answers the folder of the site skill (any other folder doesn't exist) and the site's home page (`/_api/web/rootfolder`). The report's own reads of the same addresses get the same answers as before. To add an answer for a new read, add an entry to `API_ANSWERS` before any entry whose pattern also matches the address, and return `undefined` from its `answer` function for the report's own queries.
+
+#### The pretend destination
+
+`tests/pretend-destination.js` is a second pretend site, the destination of a copy, at `https://contoso.sharepoint.com/sites/targetsite`, named Study Two. It keeps an in-memory model of the site: its lists and libraries with their columns, views, and content types (it starts with Documents, Site Pages, Site Assets, and hidden Agent Assets), site columns and content types, a term store with no term group of its own, files, folders, groups, permission levels, and permissions. It answers the reads that **Check destination** and `verify.js` make, and changes the model for list creation, a MERGE or DELETE of a list, and column creation with `createfieldasxml`. It refuses every write that doesn't carry its own request digest, `TARGET-DIGEST-0001`, with the 403 answer SharePoint gives, so a test fails if Tools sends the source site's digest. A CSOM request that no answer handles gets an error in its answer.
+
+The record that `openPretendSite` returns has `record.destination`, the model, so a test can check what was made. Requests to the destination are in `apiRequests` and `writeRequests` too. The `destination` option takes these options:
+
+| Option | Effect |
+| --- | --- |
+| `notSiteAdmin` | The person isn't a site collection administrator of the destination. |
+| `termStoreRefusesRest`, `termStoreRefusesAll`, `noAgentAssets`, `copyFileRefused` | Refusals for the tests of each part of the copy. The model holds them in `model.options` for the answers of those parts to read. `noAgentAssets` also leaves Agent Assets out of the model. |
+| `noCustomScripts` | The destination doesn't allow custom scripts, so the person's permissions there lack Add and Customize Pages. `pretend-destination-preflight.js` reads it. |
+| `handlers` | More answers for one test, checked before every other answer. |
+| `setup(model)` | Changes the model before the page opens, such as adding a list with `model.addList(title, template, address)`. |
+
+For a subsite destination, a test calls `makeSubsite(model)` from `pretend-destination-permissions.js` in `setup(model)`, and `routeParentSite(page, record.destination)` after `openPretendSite`. The destination then has a parent site, Study Hub at `/sites/studyhub`, which is also the top site of its site collection and whose owners, members, and visitors groups the destination uses. `makeSubsite(model, { ownGroups: true })` keeps the destination's own groups instead. Study Hub answers only the reads of its groups, its request digest, and new permission levels, and keeps every request in `model.parent.requests`, so a test can check that nothing else changed there.
+
+Each answer is `{ method, pattern, answer(ctx) }`, where `pattern` is matched against the decoded address after `/sites/targetsite`, such as `/_api/web/lists`. `answer` returns a plain object for 200 OK, `ctx.reply(status, body)`, `ctx.rawReply(status, contentType, text)`, or `ctx.spError(status, message)` for an error in SharePoint's format, or `undefined` to pass the request on. `ctx` also holds the request's `body` as JSON, its `headers`, `xHttpMethod`, and the `model`. To add answers for one part of the copy, such as term sets, put them in a file named `tests/pretend-destination-<part>.js`, such as `pretend-destination-taxonomy.js`, that calls `addDestinationHandlers([...])` from `require('./pretend-destination')`. `pretend-destination.js` loads every file with that name when it loads, and their answers are checked before the standard ones.
+
+All CSOM requests go to the same address, `/_vti_bin/client.svc/ProcessQuery`, so each part's CSOM answer handles only its own requests and returns `undefined` for the rest: `pretend-destination-lists.js` adds columns to content types, `pretend-destination-taxonomy.js` opens the term store or connects a managed metadata column to its term set, `pretend-destination-permissions.js` sets a group's owner, and `pretend-destination-preflight.js` answers the read-only CSOM request of the check before copying. It keeps those requests in `model.preflightCsomRequests`, apart from the copy's own. `model.csomRequests` holds the CSOM requests that the taxonomy and permissions answers handled, and the ones that no answer handled.
 
 Automated checks find only part of all accessibility problems. Check keyboard use, zoom to 200%, and a screen reader by hand when you change the interface.
 
@@ -166,6 +223,13 @@ The fixtures cannot confirm these service details. Check them on a SharePoint On
 6. The item permissions link opens the correct file's permissions page.
 7. Check whether the ready-made agent appears as a file; this inventory counts only files it can read.
 
+For **Copy site structure** in Tools, also check on a real tenant, with a destination site you can throw away:
+
+1. **Check destination** says you're a site collection administrator of a site where you are, and refuses one where you aren't.
+2. A copied list gets the address you chose and then the name you chose, and the destination's own request digest is accepted.
+3. Every read the copy plan makes answers without a 400, especially the `$select` of list settings, columns, views, and content types. If SharePoint refuses a name, the plan reads again with a shorter `$select`.
+4. On a destination that doesn't allow custom scripts, **Before you copy** says that classic pages will fail. Sitenalyzer finds this from `/_api/web/effectivebasepermissions`, where SharePoint leaves out Add and Customize Pages on such a site.
+
 Also check the two tables and their Permissions buttons with a screen reader, keyboard only, and 200% zoom. Open the real page with `?csp=enforce` and check for Content Security Policy violations. These checks have not been completed by the pretend-site tests.
 
 ### Update a library
@@ -181,7 +245,7 @@ Also check the two tables and their Permissions buttons with a screen reader, ke
 
 The CI workflow in `.github/workflows/ci.yml` runs on every pull request and on every push to `main`.
 
-- **Build on Linux** runs ShellCheck on `build.sh` and searches `src/` for inline scripts and inline event handlers. It then builds with `build.sh` and with PowerShell 7 and fails if the two builds differ.
+- **Build on Linux** runs ShellCheck on `build.sh` and searches `src/`, including `src/tools/`, for inline scripts and inline event handlers. It then builds with `build.sh` and with PowerShell 7 and fails if the two builds differ.
 - **Build on Windows** builds with Windows PowerShell 5.1 and fails if the result differs from the Linux build.
 - **Browser tests** run the Playwright tests against the files built in that run.
 - **Commit rebuilt dist** runs only after a merge to `main`. It builds again and, if `dist/` changed, commits it as `github-actions[bot]` with the message "Rebuild dist from src". You can commit `dist/` yourself in a pull request, or leave it to this job. If branch protection on `main` stops the bot from pushing, this job fails with an error. Either allow `github-actions[bot]` to push, or build and commit `dist/` yourself.
